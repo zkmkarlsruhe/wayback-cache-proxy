@@ -77,8 +77,8 @@ def test_clienthello_right_after_200_completes_handshake(tmp_path):
     events = []
     mint = srv.ca.server_context
 
-    def recording(host, leaf_hash=None):
-        ctx = mint(host, leaf_hash)
+    def recording(host, profile=None):
+        ctx = mint(host, profile)
         events.append("mint")
         return ctx
 
@@ -92,7 +92,7 @@ def test_clienthello_right_after_200_completes_handshake(tmp_path):
 def test_leaf_failure_answers_502_not_200(tmp_path):
     srv = _server(tmp_path)
 
-    def boom(host, leaf_hash=None):
+    def boom(host, profile=None):
         raise RuntimeError("mint failed")
 
     srv.ca.server_context = boom

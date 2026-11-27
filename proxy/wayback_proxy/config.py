@@ -69,6 +69,12 @@ class HttpsConfig:
     cipher_profile: str = "legacy"
     # Minimum TLS version name (TLSv1 for legacy guests, TLSv1_2 for modern).
     tls_min: str = "TLSv1"
+    # Peers (IPs / CIDRs) whose CONNECT may pick a per-connection profile via the
+    # ``X-WBC-Cert-Profile`` header (legacy_nosha2 | legacy_sha2 | modern). Only the
+    # front door that knows the guest (rvmc's TLS door, connecting from the project
+    # gateway) belongs here; from anyone else the header is ignored, so a guest
+    # dialing the proxy directly cannot choose its own leaf hash / TLS floor.
+    profile_hint_trusted: list = field(default_factory=lambda: ["127.0.0.0/8", "::1"])
 
 
 @dataclass

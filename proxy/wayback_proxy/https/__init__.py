@@ -34,6 +34,11 @@ profile, signed by the CA whose hash that guest can validate. The controller
 selects the profile per project (SNI carries no guest OS) and installs the
 matching CA into the guest. ``ca_cert_path`` stays the SHA-256 CA for back-compat;
 ``ca-sha1.crt`` sits beside it.
+
+The configured profile is only the default: a trusted front door (rvmc's transparent
+TLS door, which knows the guest behind each connection) may name a profile per CONNECT
+(``X-WBC-Cert-Profile``, see ``ProxyServer._profile_hint``), so one project can mix
+XP and Win10 guests. Leaf contexts are cached per (host, profile knobs).
 """
 
 from __future__ import annotations
@@ -69,6 +74,15 @@ _HASHES = {"sha1": hashes.SHA1, "sha256": hashes.SHA256}
 _CIPHER_PROFILES = {
     "legacy": "ALL:@SECLEVEL=0",
     "modern": "DEFAULT",
+}
+
+
+# Named per-guest profiles (same names as the rvmc controller's CERT_PROFILES)
+# -> (leaf_hash, cipher_profile, tls_min). Selectable per CONNECT by a trusted hint.
+PROFILES = {
+    "legacy_nosha2": ("sha1", "legacy", "TLSv1"),  # Win2000, XP RTM/SP1/SP2, 2003 RTM
+    "legacy_sha2": ("sha256", "legacy", "TLSv1"),  # XP SP3, patched 2003, Vista, 7
+    "modern": ("sha256", "modern", "TLSv1_2"),  # Win8/8.1/10/11
 }
 
 
@@ -245,7 +259,7 @@ class CertAuthority:
 
     Thread/async-safe enough for the proxy's single event loop plus the rare
     concurrent first-hit on a hostname (guarded by a lock). Leaf certs and their
-    SSLContexts are cached in-process keyed by ``(hostname, leaf_hash)``.
+    SSLContexts are cached in-process keyed by ``(hostname, *profile knobs)``.
 
     ``ca_cert_path``/``ca_key_path`` name the **SHA-256** CA (back-compat default);
     the SHA-1 CA is derived as ``ca-sha1.crt``/``ca-sha1.key`` in the same dir.
@@ -266,9 +280,9 @@ class CertAuthority:
         self.cipher_profile = cipher_profile if cipher_profile in _CIPHER_PROFILES else "legacy"
         self.tls_min = tls_min or "TLSv1"
         self._lock = threading.Lock()
-        # ctx cache keyed by (host, leaf_hash) — a host may be served to guests on
-        # different profiles, each needing a differently-signed leaf.
-        self._ctx_cache: dict[tuple[str, str], ssl.SSLContext] = {}
+        # ctx cache keyed by (host, leaf_hash, cipher_profile, tls_min) — a host may be
+        # served to guests on different profiles, each needing its own leaf + TLS floor.
+        self._ctx_cache: dict[tuple[str, str, str, str], ssl.SSLContext] = {}
         # per-hash (cert, key) pair, loaded/created lazily.
         self._cas: dict[str, tuple[x509.Certificate, object]] = {}
         # back-compat attributes (the SHA-256 CA, the historical "the CA").
@@ -415,17 +429,19 @@ class CertAuthority:
         )
         return cert_pem, key_pem
 
-    def server_context(self, hostname: str, leaf_hash: str | None = None) -> ssl.SSLContext:
-        """An ``SSLContext`` (server side) presenting a leaf cert for ``hostname``,
-        signed with ``leaf_hash`` (defaults to the CA's ``default_leaf_hash``).
+    def server_context(self, hostname: str, profile: str | None = None) -> ssl.SSLContext:
+        """An ``SSLContext`` (server side) presenting a leaf cert for ``hostname``.
 
-        Cached per ``(hostname, leaf_hash)``. The TLS floor + cipher list come from
-        the CA's profile so very old guest TLS stacks (XP / FF52, TLS 1.0, 3DES /
-        AES-CBC) still negotiate.
+        ``profile`` names an entry of ``PROFILES`` (leaf hash + cipher list + TLS floor);
+        None or unknown -> this CA's configured defaults. Cached per
+        ``(hostname, leaf_hash, cipher_profile, tls_min)`` so very old guest TLS stacks
+        (XP / FF52, TLS 1.0, 3DES / AES-CBC) and modern ones each get a matching context.
         """
-        leaf_hash = _norm_hash(leaf_hash or self.default_leaf_hash)
+        leaf_hash, cipher_profile, tls_min = PROFILES.get(
+            profile or "", (self.default_leaf_hash, self.cipher_profile, self.tls_min))
+        leaf_hash = _norm_hash(leaf_hash)
         host = (hostname or "").strip().lower() or "unknown"
-        cache_key = (host, leaf_hash)
+        cache_key = (host, leaf_hash, cipher_profile, tls_min)
         ctx = self._ctx_cache.get(cache_key)
         if ctx is not None:
             return ctx
@@ -446,12 +462,12 @@ class CertAuthority:
                 # (default TLSv1) so a strict host OpenSSL can't push it to 1.2.
                 try:
                     ctx.minimum_version = getattr(
-                        ssl.TLSVersion, self.tls_min, ssl.TLSVersion.TLSv1)
+                        ssl.TLSVersion, tls_min, ssl.TLSVersion.TLSv1)
                 except (ValueError, AttributeError):
                     pass
                 # Explicit cipher list + SECLEVEL so 3DES/AES-CBC is actually offered
                 # rather than relying on a build-dependent DEFAULT.
-                ciphers = _CIPHER_PROFILES.get(self.cipher_profile, "ALL:@SECLEVEL=0")
+                ciphers = _CIPHER_PROFILES.get(cipher_profile, "ALL:@SECLEVEL=0")
                 try:
                     ctx.set_ciphers(ciphers)
                 except ssl.SSLError:

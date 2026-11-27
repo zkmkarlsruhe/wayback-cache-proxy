@@ -11,7 +11,7 @@
 
 ## Why This Exists
 
-For [*Choose Your Filter!*](https://zkm.de/en/press/choose-your-filter-browser-art-since-the-beginnings-of-the-world-wide-web) at ZKM Karlsruhe (2025), we showed 30 years of artistic web browsers -- works like [JODI](https://wrongbrowser.jodi.org/)'s *%WRONG Browser*, [I/O/D](https://bak.spc.org/iod/)'s *Web Stalker*, [Maciej Wisniewski](https://www.netomat.net/)'s *netomat*, and many others. These aren't static artworks. They need to fetch live web pages to function: *Web Stalker* strips a site down to its link structure, *netomat* dissolves pages into floating streams of text and image, *%WRONG Browser* turns any website into a JODI piece. To show them as they were meant to be experienced, you need the web pages they were built to browse -- pages from the late 1990s and early 2000s that only exist in the [Wayback Machine](https://web.archive.org/) now.
+For [*Choose Your Filter!*](https://zkm.de/en/press/choose-your-filter-browser-art-since-the-beginnings-of-the-world-wide-web) at ZKM Karlsruhe (2025), we showed 30 years of artistic web browsers. Many of them date from the late 1990s and early 2000s, and they aren't static artworks. They need to fetch live web pages to function: one strips a site down to its link structure, another dissolves pages into floating streams of text and image, another re-renders any website it is pointed at. To show them as they were meant to be experienced, you need the web pages they were built to browse -- pages from the late 1990s and early 2000s that only exist in the [Wayback Machine](https://web.archive.org/) now.
 
 We used a non-caching Wayback proxy ([richardg867/WaybackProxy](https://github.com/richardg867/WaybackProxy)) which worked well enough -- until the Internet Archive was hit by [repeated DDoS attacks and a major data breach](https://blog.archive.org/2024/05/28/internet-archive-and-the-wayback-machine-under-ddos-cyber-attack/) that took it offline for days. The aftermath left the Wayback Machine [significantly slower and less stable](https://gizmodo.com/the-wayback-machines-snapshotting-breakdown-2000675330) well into 2025. Every artwork that depended on it was affected -- visitors saw blank screens and error pages instead of net art.
 
@@ -81,6 +81,19 @@ This starts three services:
 - **Proxy** on port 8888 — configure your browser to use this as an HTTP proxy
 - **Admin** on port 8080 — open in your browser for remote management
 - **Redis** on port 6379 — shared cache and state
+
+### Build the image
+
+Each service has its own Dockerfile; the build context is the service directory.
+
+```bash
+docker build -t wayback-cache-proxy:local ./proxy
+docker build -t wayback-cache-proxy-admin:local ./admin_service
+```
+
+Neither Dockerfile takes build arguments. The proxy image listens on port 8888 and runs `python -m wayback_proxy`; the admin image listens on port 8080. `docker-compose up --build` builds both from the same directories and starts them together with Redis, as described above.
+
+The research VM controller (rvmc) runs one proxy per project from a container image. It ships no default image: set `RVMC_WBC_IMAGE` to the image you built (e.g. `RVMC_WBC_IMAGE=wayback-cache-proxy:local`); without it the proxy feature stays disabled. See [docs.vmctl.org: dependencies](https://docs.vmctl.org/operations/dependencies/).
 
 ---
 

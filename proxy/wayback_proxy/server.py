@@ -14,7 +14,7 @@ from .throttle import SPEED_TIERS, write_throttled
 from .wayback import ContentTransformer, build_backend
 from .admin import AdminHandler
 from .crawler import Crawler
-from .https import CertAuthority
+from .https import PROFILES, CertAuthority
 
 
 # Default error descriptions per code
@@ -67,18 +67,7 @@ class ProxyServer:
 
         # HTTPS MITM: a trusted-CA man-in-the-middle so CONNECT/https requests are
         # decrypted and re-enter the normal pipeline (see wayback_proxy.https).
-        self.ca: Optional[CertAuthority] = None
-        if config.https.enabled:
-            try:
-                self.ca = CertAuthority(
-                    config.https.ca_cert_path, config.https.ca_key_path,
-                    default_leaf_hash=getattr(config.https, "leaf_hash", "sha1"),
-                    cipher_profile=getattr(config.https, "cipher_profile", "legacy"),
-                    tls_min=getattr(config.https, "tls_min", "TLSv1"),
-                )
-            except Exception as e:  # never let CA setup kill the proxy; http still works
-                print(f"[HTTPS] MITM disabled — CA init failed: {e}")
-                self.ca = None
+        self.ca: Optional[CertAuthority] = _build_ca(config.https)
 
         # Admin + crawler (crawler uses only live backends)
         self.admin = AdminHandler(self.cache) if config.admin.enabled else None
@@ -405,7 +394,7 @@ class ProxyServer:
         """Subscribe to Redis for config reload signals.
 
         Hot-swappable fields: wayback.target_date, throttle.*, header_bar.*,
-        landing_page.*, access.mode, admin.password.
+        landing_page.*, access.mode, admin.password, https.* (CA rebuilt, leaves re-minted).
         Non-reloadable (require restart): proxy.host, proxy.port, cache.redis_url.
         """
         import redis.asyncio as aioredis
@@ -472,6 +461,15 @@ class ProxyServer:
 
         # Admin password
         self.config.admin.password = new_config.admin.password
+
+        # HTTPS: the CA carries the default profile and caches minted leaves, so a changed
+        # https section needs a fresh CA (roots reload from /certs; leaves are re-minted).
+        if new_config.https != self.config.https:
+            self.config.https = new_config.https
+            self.ca = _build_ca(new_config.https)
+            h = new_config.https
+            print(f"[PROXY] Reloaded https: leaf_hash={h.leaf_hash} "
+                  f"cipher_profile={h.cipher_profile} tls_min={h.tls_min}")
 
         print("[PROXY] Config reloaded successfully")
 
@@ -560,7 +558,7 @@ class ProxyServer:
         # reading the 200, and any loop turn between the 200 and start_tls lets the
         # cleartext reader swallow it (handshake then hangs). Failure -> 502, not a dead tunnel.
         try:
-            ssl_ctx = self.ca.server_context(host)
+            ssl_ctx = self.ca.server_context(host, self._profile_hint(writer, headers))
         except Exception as e:
             print(f"[HTTPS] leaf cert/context failed for {host}: {e}")
             await self._send_error(writer, 502, "HTTPS leaf certificate failed")
@@ -606,6 +604,21 @@ class ProxyServer:
                 await tls_writer.wait_closed()
             except Exception:
                 pass
+
+    def _profile_hint(self, writer: asyncio.StreamWriter, headers: dict) -> Optional[str]:
+        """The per-connection cert profile from ``X-WBC-Cert-Profile``, honoured only
+        from a peer in ``https.profile_hint_trusted``. Otherwise None (config default)."""
+        value = (headers.get("x-wbc-cert-profile") or "").strip().lower()
+        if not value:
+            return None
+        peer = (writer.get_extra_info("peername") or ("",))[0]
+        if not _peer_trusted(peer, self.config.https.profile_hint_trusted):
+            print(f"[HTTPS] ignoring X-WBC-Cert-Profile from untrusted peer {peer}")
+            return None
+        if value not in PROFILES:
+            print(f"[HTTPS] ignoring unknown X-WBC-Cert-Profile {value!r} from {peer}")
+            return None
+        return value
 
     async def _process_request(
         self,
@@ -928,3 +941,36 @@ async def run_proxy(config: Config):
         print("\n[PROXY] Shutting down...")
     finally:
         await server.stop()
+
+
+def _build_ca(https) -> Optional[CertAuthority]:
+    """The MITM CA for an ``HttpsConfig`` (None when disabled or broken)."""
+    if not https.enabled:
+        return None
+    try:
+        return CertAuthority(
+            https.ca_cert_path, https.ca_key_path,
+            default_leaf_hash=https.leaf_hash,
+            cipher_profile=https.cipher_profile,
+            tls_min=https.tls_min,
+        )
+    except Exception as e:  # never let CA setup kill the proxy; http still works
+        print(f"[HTTPS] MITM disabled — CA init failed: {e}")
+        return None
+
+
+def _peer_trusted(peer: str, trusted: list) -> bool:
+    """Whether ``peer`` (an IP string) falls in any IP / CIDR of ``trusted``."""
+    import ipaddress
+    try:
+        ip = ipaddress.ip_address(peer)
+    except ValueError:
+        return False
+    ip = getattr(ip, "ipv4_mapped", None) or ip  # dual-stack listener: ::ffff:a.b.c.d
+    for entry in trusted or []:
+        try:
+            if ip in ipaddress.ip_network(str(entry), strict=False):
+                return True
+        except ValueError:
+            continue
+    return False

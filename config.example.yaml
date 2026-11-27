@@ -37,6 +37,11 @@ https:
   leaf_hash: "sha1"            # sha1 | sha256
   cipher_profile: "legacy"     # legacy (3DES/AES-CBC + @SECLEVEL=0) | modern
   tls_min: "TLSv1"             # TLSv1 for legacy guests, TLSv1_2 for modern
+  # The above is the default. A trusted front door that knows the guest behind a
+  # connection (rvmc's transparent TLS door) may pick a profile per CONNECT with
+  # `X-WBC-Cert-Profile: legacy_nosha2 | legacy_sha2 | modern`, so XP and Win10 guests
+  # can share one proxy. Honoured only from these peers (IPs / CIDRs); ignored otherwise.
+  profile_hint_trusted: ["127.0.0.0/8", "::1"]
 
 # ── Redis Cache ──────────────────────────────────────────────────────
 cache:
