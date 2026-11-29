@@ -5,6 +5,8 @@
 [![ZKM Open Source](https://img.shields.io/badge/ZKM-Open%20Source-blue)](https://github.com/zkmkarlsruhe)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
+> **Made with and by AI.** The code, tests and documentation were written by AI agents. Verified by automated tests, a CI merge gate and a conservator in the loop. [How this was made](https://vmctl.org/how-this-was-made/)
+
 > Browse the old web through a caching Wayback Machine proxy. Redis-backed two-tier cache, admin interface, prefetch crawler, modem speed throttling, and header bar overlay. Built for museums and media art exhibitions.
 
 ---
@@ -364,3 +366,19 @@ This project is developed at [ZKM | Center for Art and Media Karlsruhe](https://
 </a>
 
 Copyright (c) 2026 ZKM | Karlsruhe
+
+## Made with and by AI
+
+**The code, the tests and the documentation in this repository were written by AI agents, directed
+by one conservator at ZKM.** Not assisted, not autocompleted. The full statement is at
+[vmctl.org/how-this-was-made](https://vmctl.org/how-this-was-made/).
+
+**How it is verified.**
+
+- **Automated tests.** Every change runs the test suite in CI.
+- **A CI merge gate.** A change reaches `main` only when its full pipeline is green.
+- **A conservator in the loop.** A conservator sets every task, checks the results against real
+  artworks and decides what ships.
+
+**Limits.** Generated code still carries generated blind spots, so anything these tools assert
+about an artwork is a starting point for a conservator, never a verdict.
